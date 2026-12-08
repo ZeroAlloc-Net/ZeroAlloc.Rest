@@ -27,8 +27,7 @@ The benchmarks need the .NET 10 runtime.
 
 CI job `build` in `ci.yml`:
 ```bash
-dotnet tool restore
-VERSION=$(dotnet tool run dotnet-gitversion /output json /showvariable SemVer)
+VERSION="$(jq -r '."."' .release-please-manifest.json)-ci.1"
 dotnet restore ZeroAlloc.Rest.slnx
 dotnet build ZeroAlloc.Rest.slnx --no-restore -c Release -p:Version=$VERSION
 dotnet test ZeroAlloc.Rest.slnx --no-build -c Release --logger "trx" --results-directory ./test-results --collect "XPlat Code Coverage" --settings coverage.runsettings
