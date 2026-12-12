@@ -15,6 +15,9 @@
     </PackageReference>
     <PackageReference Include="WireMock.Net" />
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
+    <!-- GHSA-jhxf-6qff-p2jg: lifts the transitive Microsoft.Bcl.Cryptography 10.0.2. See Directory.Packages.props. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" VersionOverride="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
     <!-- Rest source generator -->
     <ProjectReference Include="../../src/ZeroAlloc.Rest.Generator/ZeroAlloc.Rest.Generator.csproj"
                       OutputItemType="Analyzer"
