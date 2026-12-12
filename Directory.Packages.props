@@ -28,7 +28,14 @@
       patched release. Drop it once WireMock.Net no longer pulls the 2.x ASP.NET Core packages.
     -->
     <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.14" />
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.16" />
+    <!--
+      GHSA-jhxf-6qff-p2jg hits Microsoft.Bcl.Cryptography 10.0.0 to 10.0.15 and 11.0.0. A test
+      dependency reaches 10.0.2 transitively. ZeroAlloc.Rest.Integration.Tests references this
+      directly to lift it to the patched release, per target framework. Drop it once the parent
+      package depends on a patched Microsoft.Bcl.Cryptography.
+    -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Basic.Reference.Assemblies.Net100" Version="1.8.15" />
     <PackageVersion Include="Basic.Reference.Assemblies.Net110" Version="1.8.15" />
     <!--
