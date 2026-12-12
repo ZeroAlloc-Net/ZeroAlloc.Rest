@@ -99,7 +99,7 @@ public sealed class EventDataStreamTests
             () => stream.ReadAsync(new byte[3], 0, 3, cancelled.Token)).ConfigureAwait(true);
         // Red: ignore the token in the memory overload.
         await Assert.ThrowsAsync<TaskCanceledException>(
-            async () => await stream.ReadAsync(new byte[3].AsMemory(), cancelled.Token).ConfigureAwait(true)).ConfigureAwait(true);
+            async () => _ = await stream.ReadAsync(new byte[3].AsMemory(), cancelled.Token).ConfigureAwait(true)).ConfigureAwait(true);
         Assert.Equal(0, stream.Position);
     }
 
