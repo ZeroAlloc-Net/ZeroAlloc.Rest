@@ -13,7 +13,7 @@
     <!-- OpenAPI -->
     <PackageVersion Include="Microsoft.OpenApi.Readers" Version="1.6.31" />
     <!-- CLI -->
-    <PackageVersion Include="System.CommandLine" Version="2.0.15" />
+    <PackageVersion Include="System.CommandLine" Version="2.0.16" />
     <!-- Testing -->
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
@@ -27,8 +27,8 @@
       WireMock.Net exists. The two WireMock test projects reference this directly to lift it to the
       patched release. Drop it once WireMock.Net no longer pulls the 2.x ASP.NET Core packages.
     -->
-    <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.14" />
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.15" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.16" />
     <PackageVersion Include="Basic.Reference.Assemblies.Net100" Version="1.8.15" />
     <PackageVersion Include="Basic.Reference.Assemblies.Net110" Version="1.8.15" />
     <!--
