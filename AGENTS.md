@@ -6,6 +6,10 @@ A compile-time REST client generator for .NET: the consumer writes an HTTP API a
 `.MemoryPack` and `.MessagePack`, `.Resilience`, the provider clients `.Anthropic` and `.Ollama`, the
 OpenAPI importer `.Tools` (a dotnet tool) and `.Tools.MSBuild`, plus the standalone `.Generator` package.
 
+## Product-line standards
+
+This repository is part of a .NET product line. Read the [product-line standards](https://github.com/MarcelRoozekrans/product-line/blob/main/standards.md) before changing anything: they hold the rules for every product, including how to build (a failing test first, the cause before a fix, build and test output before calling work done) and what may appear in commits, pull requests and issues. Build sessions do not use superpowers. This file adds what is specific to this repository.
+
 ## Layout
 - `src/ZeroAlloc.Rest.Generator` targets `netstandard2.0` and is not a runtime library. Its output is the
   hot path, so judge a change by the emitted code in `ClientEmitter.cs` and `DiEmitter.cs`, not by the generator
