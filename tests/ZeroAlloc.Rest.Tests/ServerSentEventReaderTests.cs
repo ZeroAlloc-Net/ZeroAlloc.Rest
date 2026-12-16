@@ -256,6 +256,28 @@ public sealed class ServerSentEventReaderTests
             seen);
     }
 
+    [Theory]
+    [MemberData(nameof(ChunkSizes))]
+    public async Task Event_names_and_ids_that_keep_growing_are_read_whole(int chunk)
+    {
+        var sb = new StringBuilder();
+        var expected = new List<(string, string)>();
+        for (var length = 1; length <= 300; length += 7)
+        {
+            var name = new string('n', length);
+            var id = new string('i', length);
+            sb.Append("event: ").Append(name).Append("\nid: ").Append(id).Append("\ndata: x\n\n");
+            expected.Add((name, id));
+        }
+        await using var reader = ReaderOver(sb.ToString(), chunk);
+
+        var seen = new List<(string, string)>();
+        while (await reader.ReadAsync(CancellationToken.None))
+            seen.Add((reader.EventName, reader.LastEventId!));
+
+        Assert.Equal(expected, seen);
+    }
+
     [Fact]
     public async Task No_id_field_leaves_LastEventId_null()
     {

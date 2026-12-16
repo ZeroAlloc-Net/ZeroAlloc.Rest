@@ -387,6 +387,35 @@ public class GeneratorEmissionTests
         Assert.Contains("private readonly ZeroAlloc.Rest.IRestSerializer _meter2;", output);
     }
 
+    // The members the generated client declares for HttpError headers and boxed status codes take
+    // the names a serializer type called _BoxStatus, _HeaderMap, _noHeaders or _status200 would
+    // otherwise give its field.
+    [Theory]
+    [InlineData("_BoxStatus")]
+    [InlineData("_HeaderMap")]
+    [InlineData("_noHeaders")]
+    [InlineData("_status200")]
+    [InlineData("_status504")]
+    public void MethodSerializerNamedLikeAGeneratedMember_GetsADistinctName_AndCompiles(string serializerName)
+    {
+        var source = "#nullable enable\nusing ZeroAlloc.Rest.Attributes;\nnamespace MyApp;\n"
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, SerializerStub, serializerName)
+            + """
+
+            [ZeroAllocRestClient]
+            public interface IUploadApi
+            {
+                [Post("/upload")]
+                [Serializer(typeof(@@NAME@@))]
+                System.Threading.Tasks.Task UploadAsync([Body] string data, System.Threading.CancellationToken ct = default);
+            }
+            """.Replace("@@NAME@@", serializerName, System.StringComparison.Ordinal);
+
+        var (_, errors) = CompileGenerated(source, "MyApp.IUploadApi.g.cs");
+
+        Assert.Empty(errors);
+    }
+
     [Fact]
     public void MethodSerializerWhoseNameLowerCasesToAKeyword_GetsAnEscapedParameter_AndCompiles()
     {

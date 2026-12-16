@@ -75,7 +75,7 @@ Allocation is pinned by `GetCallAllocationTests` with `AllocationGate`: a genera
 
 The 136 B is what `HttpClient` charges for sending any header, not a cost of how the generated code adds it. `HttpClient.SendAsync` merges `DefaultRequestHeaders` into each request's own header collection, which allocates the same header store and entry that `TryAddWithoutValidation` does. Measured over one `HttpClient` and a stub handler, a GET allocates 1,192 B per call whether `Accept` is added per request or set once on `DefaultRequestHeaders`, and 1,056 B only when no `Accept` is sent at all. Moving the header to `DefaultRequestHeaders` would therefore save nothing, while changing what goes on the wire: stream-returning methods would start sending `Accept: application/json`, and a request-level `Accept` header would suppress the serializer's content type. The per-request header stays by design; see [#441](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/441).
 
-The same gates pin the other paths. Each figure is a whole call on .NET 10 x64 through a stub that builds its response with eight headers on every call, so it includes what the stub allocates; `net11.0` adds the 8 B above.
+The same gates pin the other paths. Each figure below is a whole call on .NET 10 x64, except the last, which is one event; whole calls cost 8 B more on `net11.0`. The POST and listener rows go through a stub that answers with an empty 200. The 404 and throwing rows go through a stub that builds its response, with eight headers and a body, on every call, so they include what that stub allocates. The one event is not a whole call: the gate reads a stream of 1 and of 101 events and divides the difference by 100, so it holds no per-call cost and no `net11.0` increment.
 
 | Call | Allocated per call |
 |---|---:|
@@ -89,8 +89,9 @@ The same gates pin the other paths. Each figure is a whole call on .NET 10 x64 t
 | Throwing method on a 404 (`HttpErrorException`, with its stack trace) | up to 3,920 B |
 | One event of an `[EventStream]` of `ServerSentEvent<T>` | 160 B |
 
-`HttpError.Headers` is built from one flat array: copying eight headers into a `Dictionary`, a list and a
-read-only wrapper each cost 1,512 B more per failed call before. The body write used to build a
+`HttpError.Headers` is built from one flat array. Before, the eight headers were copied into a `Dictionary`,
+a list per header and a read-only wrapper per header, and building it from one array saves 1,512 B per
+failed call for the 404 rows. The body write used to build a
 `MediaTypeHeaderValue` per call, 64 B, the status code was boxed per call under a meter listener, 24 B,
 and the reader decoded the event name and id again for every event, 56 B.
 

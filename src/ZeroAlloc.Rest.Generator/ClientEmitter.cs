@@ -8,9 +8,25 @@ namespace ZeroAlloc.Rest.Generator;
 
 internal static class ClientEmitter
 {
-    // Every field a generated client declares before its injected dependencies.
-    private static readonly string[] ReservedFieldNames =
-        { "_activitySource", "_meter", "_requestsTotal", "_requestDurationMs", "_httpClient", "_serializer" };
+    // The status codes whose box a generated client keeps, one static field each.
+    private static readonly int[] BoxedStatusCodes =
+        { 200, 201, 202, 204, 301, 302, 304, 400, 401, 403, 404, 405, 408, 409, 410, 422, 429, 500, 502, 503, 504 };
+
+    // Every field a generated client declares before its injected dependencies, and the other
+    // members it declares by a fixed name, which a serializer or mapper field must not take.
+    private static readonly string[] ReservedFieldNames = BuildReservedFieldNames();
+
+    private static string[] BuildReservedFieldNames()
+    {
+        var names = new List<string>
+        {
+            "_activitySource", "_meter", "_requestsTotal", "_requestDurationMs", "_httpClient", "_serializer",
+            "__noHeaders", "__HeaderMap", "__BoxStatus",
+        };
+        foreach (var code in BoxedStatusCodes)
+            names.Add($"__status{code}");
+        return names.ToArray();
+    }
 
     // declaredHttpClientName is the named HttpClient's name when it is not the default, which the
     // client then declares as IGeneratedRestClient<TSelf>.HttpClientName (#395); otherwise null.
@@ -1310,7 +1326,7 @@ internal static class ClientEmitter
     // takes the status as an int boxes it on every call; these are boxed once.
     private static void EmitBoxedStatusCodes(StringBuilder sb)
     {
-        int[] codes = [200, 201, 202, 204, 301, 302, 304, 400, 401, 403, 404, 405, 408, 409, 410, 422, 429, 500, 502, 503, 504];
+        var codes = BoxedStatusCodes;
         foreach (var code in codes)
             sb.AppendLine($"    private static readonly object __status{code} = {code};");
         sb.AppendLine();

@@ -391,7 +391,8 @@ public sealed class ServerSentEventReader : IAsyncDisposable
 
             if (_bytes.Length < utf8.Length)
             {
-                _bytes = new byte[utf8.Length];
+                // Doubles, so values that keep growing do not allocate a buffer for each one.
+                _bytes = new byte[Math.Max(utf8.Length, Math.Max(_bytes.Length * 2, 32))];
             }
 
             utf8.CopyTo(_bytes);
