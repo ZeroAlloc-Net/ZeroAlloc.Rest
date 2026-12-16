@@ -48,8 +48,12 @@ Each row's time relative to the raw `HttpClient` call of the same shape, and Ref
 | DELETE | 1.00 | 1.21 | 1.32 | **1.09× faster** (0.99–1.17) | 1,136 / **1,312** / 1,416 B |
 | GET returning `Result<T, HttpError>` | 1.00 | 1.24 | — | Refit lacks `Result<T>` | 1,352 / **1,632** / — |
 
+The allocation column is BenchmarkDotNet's `MemoryDiagnoser` figure, measured on the machine above on 2026-10-21. It is not the figure of `GetCallAllocationTests`; see [Allocation per call](#allocation-per-call).
+
 ZeroAlloc.Rest is **1.1–2.0× faster than Refit** across every shape of call (GET / POST / GET-with-query / DELETE) and allocates **1.1–1.35× less**. It runs at 1.21–1.27× the raw `HttpClient` baseline on every shape. Refit, at 1.3–2.4× over raw, has narrowed the gap since the May capture, which measured it against ZeroAlloc.Rest at 1.7–3.6×; Refit has been upgraded three times since then, to 16.2, 16.3 and 16.4.
 <!-- BENCH:END -->
+
+`RestClientBenchmarks` also has a hand-written baseline per category, `HandWritten_*`: the same URL, `Accept` header and serializer as the generated call, written straight against `HttpClient`, with a body written to a buffer and sent from it. It groups its results by category, so each shape's Ratio column is against that shape's own baseline. The table above predates those rows and keeps the plainer raw `HttpClient` rows, which send no `Accept` header and use a literal URL, so its 1.21–1.27× includes that unavoidable work. Rerun the class to see the ratio over an equal-work baseline.
 
 ### Interpretation
 
@@ -67,9 +71,28 @@ ZeroAlloc.Rest is **1.1–2.0× faster than Refit** across every shape of call (
 
 ## Allocation per call
 
-Allocation is pinned by `GetCallAllocationTests` with `AllocationGate`: a generated GET of a small DTO against an in-memory handler allocates **1,688 B per call** on .NET 10 x64, exactly what the same request written by hand allocates. On .NET 11 both are 1,696 B, because its `HttpClient.SendAsync` allocates 8 B more. Most of it is `HttpClient`, the request and response objects and the DTO. The generated call adds a 40 B URL string and 136 B for its per-request `Accept` header over a bare `HttpClient.GetAsync` with a literal URL.
+Allocation is pinned by `GetCallAllocationTests` with `AllocationGate`: a generated GET of a small DTO against an in-memory handler allocates **1,688 B per call** on .NET 10 x64, exactly what the same request written by hand allocates. This is a different measurement from the 1,584 B in the table above, which is BenchmarkDotNet's figure for the same GET: `AllocationGate` counts the calling thread over a synchronous stub, on Linux in CI, and BenchmarkDotNet's run was on Windows with .NET 10.0.13. Running the benchmark's stub and DTO class under `AllocationGate` also reads 1,688 B, so the 104 B is the measuring method and runtime, not a different call. Compare figures within one measurement, never across the two. On .NET 11 both are 1,696 B, because its `HttpClient.SendAsync` allocates 8 B more. Most of it is `HttpClient`, the request and response objects and the DTO. The generated call adds a 40 B URL string and 136 B for its per-request `Accept` header over a bare `HttpClient.GetAsync` with a literal URL.
 
 The 136 B is what `HttpClient` charges for sending any header, not a cost of how the generated code adds it. `HttpClient.SendAsync` merges `DefaultRequestHeaders` into each request's own header collection, which allocates the same header store and entry that `TryAddWithoutValidation` does. Measured over one `HttpClient` and a stub handler, a GET allocates 1,192 B per call whether `Accept` is added per request or set once on `DefaultRequestHeaders`, and 1,056 B only when no `Accept` is sent at all. Moving the header to `DefaultRequestHeaders` would therefore save nothing, while changing what goes on the wire: stream-returning methods would start sending `Accept: application/json`, and a request-level `Accept` header would suppress the serializer's content type. The per-request header stays by design; see [#441](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/441).
+
+The same gates pin the other paths. Each figure is a whole call on .NET 10 x64 through a stub that builds its response with eight headers on every call, so it includes what the stub allocates; `net11.0` adds the 8 B above.
+
+| Call | Allocated per call |
+|---|---:|
+| POST with a JSON body (`NoListenerAllocationTests`) | 1,784 B |
+| GET with a meter listener attached | 1,224 B |
+| 404 `Result<T, HttpError>`, default body cap | 2,936 B |
+| 404 `Result<T, HttpError>`, `MaxErrorBodyBytes = 16` | 2,888 B |
+| 404 `Result<T, HttpError>`, `MaxErrorBodyBytes = 0` | 2,712 B |
+| 404 `Result<T, HttpError>`, body without a `Content-Length` | 2,928 B |
+| 404 mapped to a domain error | 2,960 B |
+| Throwing method on a 404 (`HttpErrorException`, with its stack trace) | up to 3,920 B |
+| One event of an `[EventStream]` of `ServerSentEvent<T>` | 160 B |
+
+`HttpError.Headers` is built from one flat array: copying eight headers into a `Dictionary`, a list and a
+read-only wrapper each cost 1,512 B more per failed call before. The body write used to build a
+`MediaTypeHeaderValue` per call, 64 B, the status code was boxed per call under a meter listener, 24 B,
+and the reader decoded the event name and id again for every event, 56 B.
 
 ---
 

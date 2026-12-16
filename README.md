@@ -4,16 +4,16 @@
 [![Build](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/actions/workflows/ci.yml/badge.svg)](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/ZeroAlloc-Net/ZeroAlloc.Rest/graph/badge.svg)](https://codecov.io/gh/ZeroAlloc-Net/ZeroAlloc.Rest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/blob/main/LICENSE)
-[![AOT](https://img.shields.io/badge/AOT--Compatible-passing-brightgreen)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
+[![AOT](https://img.shields.io/badge/AOT--Compatible-System.Text.Json%20serializer-brightgreen)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/MarcelRoozekrans?style=flat&logo=githubsponsors&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/MarcelRoozekrans)
 
-Describe your HTTP API as a C# interface and get a typed REST client generated at compile time: a Refit alternative with no reflection, NativeAOT-ready, and no allocation beyond what the same call written by hand costs.
+Describe your HTTP API as a C# interface and get a typed REST client generated at compile time: a Refit alternative with no reflection, NativeAOT-ready with System.Text.Json, and no allocation beyond what the same call written by hand costs.
 
 ## Why ZeroAlloc.Rest
 
-- **Allocates exactly what hand-written `HttpClient` code does.** A generated GET of a small DTO allocates 1,688 B per call, the same as the request written by hand, and a test fails the build if it ever allocates more.
+- **Allocates exactly what hand-written `HttpClient` code does.** A generated GET of a small DTO allocates 1,688 B per call, the same as the request written by hand, and a test fails the build if it ever allocates more. That figure is `GetCallAllocationTests`, which counts one call on the calling thread; the benchmark table below is a different measurement of the same call, see [Performance](#performance).
 - **1.1–2.0× faster than Refit** with 1.1–1.35× less allocation per call, measured in the same run.
-- **Works under NativeAOT and trimming.** No reflection, no IL emit, no `DynamicMethod`; CI publishes a NativeAOT app and fails on any trim or AOT warning.
+- **Works under NativeAOT and trimming with the default System.Text.Json serializer.** No reflection, no IL emit, no `DynamicMethod`; CI publishes a NativeAOT app with it and fails on any trim or AOT warning. MemoryPack and MessagePack publish with IL warnings that come from those libraries, tracked in [#357](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/357) and [#374](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/374).
 - **Mistakes surface at compile time.** A route template that does not match the method's parameters, or a `Result` error type with no mapper, is a compiler diagnostic.
 
 ## Install
@@ -78,13 +78,15 @@ The generator writes `UserApiClient`, a sealed class implementing `IUserApi`, at
 
 ## Performance
 
-Against Refit 16.4, in-memory handler, no network I/O. .NET 10.0.13, BenchmarkDotNet v0.15.8. Allocations are exact; speed is a same-run ratio.
+Against Refit 16.4, in-memory handler, no network I/O. .NET 10.0.13, BenchmarkDotNet v0.15.8. Allocations are BenchmarkDotNet's `MemoryDiagnoser` figures; speed is a same-run ratio.
 
 | Call | ZA vs Refit | Refit alloc | ZA alloc |
 |---|---:|---:|---:|
 | GET | **1.5× faster** | 2,056 B | **1,584 B** |
 | GET with query parameter | **2.0× faster** | 2,128 B | **1,616 B** |
 | POST | **1.3× faster** | 2,816 B | **2,088 B** |
+
+The allocation column is the benchmark's figure, 1,584 B for a GET, and the 1,688 B above is the allocation test's figure for the same call. They differ by the measuring method and machine, not by the call: the test reads 1,688 B with the benchmark's stub and DTO too. Compare figures within one measurement, not across them.
 
 Refit scans attributes with reflection and invokes expression trees on every call; the generated client is plain code. Raw `HttpClient` rows, DELETE, `Result<T>`, serializer throughput and the per-call allocation breakdown: [docs/benchmarks.md](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/blob/main/docs/benchmarks.md).
 
