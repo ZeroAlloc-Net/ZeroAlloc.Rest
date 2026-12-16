@@ -210,6 +210,52 @@ public sealed class ServerSentEventReaderTests
         Assert.Equal("", reader.LastEventId);
     }
 
+    // The reader keeps the string it decoded, so a name or id that repeats costs no new string.
+    [Theory]
+    [MemberData(nameof(ChunkSizes))]
+    public async Task A_repeated_event_name_and_id_return_the_same_string(int chunk)
+    {
+        await using var reader = ReaderOver("event: delta\nid: 7\ndata: 1\n\nevent: delta\ndata: 2\n\n", chunk);
+
+        Assert.True(await reader.ReadAsync(CancellationToken.None));
+        var firstName = reader.EventName;
+        var firstId = reader.LastEventId;
+        Assert.True(await reader.ReadAsync(CancellationToken.None));
+
+        // Red: decode with Encoding.UTF8.GetString on each read.
+        Assert.Same(firstName, reader.EventName);
+        Assert.Same(firstId, reader.LastEventId);
+        Assert.Equal("delta", reader.EventName);
+        Assert.Equal("7", reader.LastEventId);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChunkSizes))]
+    public async Task A_changed_event_name_and_id_are_decoded_again(int chunk)
+    {
+        await using var reader = ReaderOver(
+            "event: a\nid: 1\ndata: x\n\nevent: bb\nid: 22\ndata: x\n\nevent: a\nid: 1\ndata: x\n\n"
+            + "event: \u00e9\u00e8\nid: \u00fc\ndata: x\n\nevent: \u00e9\u00e9\nid: \u00fb\ndata: x\n\n"
+            + "data: x\n\n",
+            chunk);
+
+        var seen = new List<(string, string?)>();
+        while (await reader.ReadAsync(CancellationToken.None))
+            seen.Add((reader.EventName, reader.LastEventId));
+
+        // Red: return the cached string without comparing the bytes, or compare only the lengths.
+        Assert.Equal(
+            new (string, string?)[]
+            {
+                ("a", "1"), ("bb", "22"), ("a", "1"),
+                ("\u00e9\u00e8", "\u00fc"),
+                // Same byte length as the name and id before it, different bytes.
+                ("\u00e9\u00e9", "\u00fb"),
+                ("message", "\u00fb"),
+            },
+            seen);
+    }
+
     [Fact]
     public async Task No_id_field_leaves_LastEventId_null()
     {
