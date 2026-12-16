@@ -50,3 +50,17 @@ internal static class RuntimeAllocation
     internal const int Net11ExtraBytes = 0;
 #endif
 }
+
+internal static class ExactBytes
+{
+    // AllocationGate.AssertBudget fails only above its budget, so a fix that allocates less goes
+    // unseen and a later regression back up to the old figure passes. This one holds the figure
+    // to the byte, in both directions.
+    public static void Assert(int expectedBytesPerCall, int iterations, Action action, string label)
+    {
+        var measured = ZeroAlloc.TestHelpers.AllocationGate.MeasureBytesPerCall(iterations, action);
+        Xunit.Assert.True(
+            measured == expectedBytesPerCall,
+            $"{label}: expected {expectedBytesPerCall} B per call, measured {measured} B.");
+    }
+}
