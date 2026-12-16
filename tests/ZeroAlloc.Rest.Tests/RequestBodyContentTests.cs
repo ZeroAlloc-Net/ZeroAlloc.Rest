@@ -24,6 +24,78 @@ public sealed class RequestBodyContentTests
         Assert.Equal("application/test", content.Headers.ContentType?.MediaType);
     }
 
+    // The Content-Type text on the wire is what a parsed MediaTypeHeaderValue prints, byte for
+    // byte. The header was built with the MediaTypeHeaderValue constructor, which takes a media
+    // type and no parameters, so a serializer's content type with a charset or another parameter
+    // has always been refused, as the next test pins.
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData("application/x-memorypack")]
+    [InlineData("application/x-msgpack")]
+    [InlineData("application/vnd.api+json")]
+    [InlineData("APPLICATION/JSON")]
+    public async Task ContentTypeHeader_IsTheTextAParsedHeaderPrints(string contentType)
+    {
+        using var content = await CreateAsync(new BytesSerializer(s_body, contentType: contentType), new TrackingPool());
+
+        var expected = "Content-Type: " + new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        Assert.Contains(expected, content.Headers.ToString(), StringComparison.Ordinal);
+        Assert.Equal(contentType, content.Headers.ContentType?.MediaType);
+    }
+
+    // The first call of a type formats and checks it, and the second reads it from the cache: a
+    // content type that is not a media type fails the same way both times.
+    [Theory]
+    [InlineData("text/plain; charset=utf-8")]
+    [InlineData("application/json;charset=utf-8")]
+    [InlineData("")]
+    [InlineData("json")]
+    [InlineData("application/js\non")]
+    public async Task ContentTypeHeader_ThatIsNotAMediaType_IsRefusedOnEveryCall(string contentType)
+    {
+        for (var call = 0; call < 2; call++)
+        {
+            var pool = new TrackingPool();
+            var thrown = await Record.ExceptionAsync(
+                () => CreateAsync(new BytesSerializer(s_body, contentType: contentType), pool));
+            Assert.True(thrown is FormatException or ArgumentException, $"Thrown: {thrown}");
+            pool.AssertAllReturnedCleared();
+        }
+    }
+
+    [Fact]
+    public async Task ContentTypeHeader_OfEachShippedSerializer_IsItsContentType()
+    {
+        IRestSerializer[] serializers =
+        [
+            new SystemTextJsonSerializer(),
+            new ZeroAlloc.Rest.MessagePack.MessagePackRestSerializer(),
+            new ZeroAlloc.Rest.MemoryPack.MemoryPackRestSerializer(),
+        ];
+
+        foreach (var serializer in serializers)
+        {
+            using var made = await CreateAsync(serializer, new TrackingPool());
+            Assert.Contains(
+                "Content-Type: " + new System.Net.Http.Headers.MediaTypeHeaderValue(serializer.ContentType),
+                made.Headers.ToString(),
+                StringComparison.Ordinal);
+        }
+    }
+
+    // A content type that changes on every call is formatted each time and never fills the cache.
+    [Fact]
+    public async Task ContentTypeHeader_OfManyDistinctTypes_StaysCorrect()
+    {
+        for (var i = 0; i < 40; i++)
+        {
+            var contentType = $"application/x-type{i}";
+            using var content = await CreateAsync(new BytesSerializer(s_body, contentType: contentType), new TrackingPool());
+            Assert.Equal(contentType, content.Headers.ContentType?.MediaType);
+            Assert.Contains("Content-Type: " + contentType, content.Headers.ToString(), StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Content_WithTheSystemTextJsonSerializer_MatchesItsOutput()
     {

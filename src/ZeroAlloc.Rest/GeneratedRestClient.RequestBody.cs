@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 
@@ -40,7 +41,10 @@ public static partial class GeneratedRestClient
             var content = new PooledBodyContent(pool, stream.DetachBuffer(), (int)stream.Length);
             try
             {
-                content.Headers.ContentType = new MediaTypeHeaderValue(serializer.ContentType);
+                // The content type goes in as the text a MediaTypeHeaderValue would print, validated
+                // once per distinct value, so a call neither parses it nor allocates the header object.
+                if (!content.Headers.TryAddWithoutValidation("Content-Type", ContentTypeText(serializer.ContentType)))
+                    throw new FormatException("The serializer's content type cannot be sent as a Content-Type header.");
             }
             catch
             {
@@ -56,6 +60,26 @@ public static partial class GeneratedRestClient
             // so the returned buffer is cleared first.
             stream.ReturnBuffer();
         }
+    }
+
+    // The most distinct content types kept. A serializer whose content type changes on every call,
+    // such as one with a boundary, must not grow the table without end; its types are formatted on
+    // each call, as before.
+    private const int MaxCachedContentTypes = 16;
+
+    private static readonly ConcurrentDictionary<string, string> s_contentTypeText = new(StringComparer.Ordinal);
+
+    // The text of the Content-Type header for a serializer's content type: what a
+    // MediaTypeHeaderValue prints for it, so the bytes on the wire are those of a parsed header.
+    // Throws a FormatException for a value that is not a media type.
+    private static string ContentTypeText(string contentType)
+    {
+        if (s_contentTypeText.TryGetValue(contentType, out var text))
+            return text;
+        text = new MediaTypeHeaderValue(contentType).ToString();
+        if (s_contentTypeText.Count < MaxCachedContentTypes)
+            s_contentTypeText.TryAdd(contentType, text);
+        return text;
     }
 
     /// <summary>

@@ -64,6 +64,11 @@ public sealed class ServerSentEventReader : IAsyncDisposable
 
     private EventDataStream? _dataStream;
 
+    // The strings EventName and LastEventId last decoded, so an event whose name or id repeats the
+    // previous one's returns the same string and decodes nothing.
+    private DecodedText? _nameText;
+    private DecodedText? _idText;
+
     /// <summary>Creates a reader over <paramref name="stream"/>, which the reader disposes with itself.</summary>
     /// <param name="stream">The response body.</param>
     public ServerSentEventReader(Stream stream)
@@ -82,16 +87,17 @@ public sealed class ServerSentEventReader : IAsyncDisposable
     public ReadOnlyMemory<byte> Data => _data.AsMemory(0, Math.Max(_dataLen - 1, 0));
 
     /// <summary>
-    /// The type of the current event: its <c>event:</c> name, decoded on each read, or
-    /// <c>"message"</c> when the event has no name.
+    /// The type of the current event: its <c>event:</c> name, or <c>"message"</c> when the event has
+    /// no name. An event whose name repeats the last one's gets the same string, decoded once.
     /// </summary>
-    public string EventName => _nameLen == 0 ? DefaultEventType : Encoding.UTF8.GetString(_name, 0, _nameLen);
+    public string EventName => _nameLen == 0 ? DefaultEventType : (_nameText ??= new DecodedText()).Get(_name.AsSpan(0, _nameLen));
 
     /// <summary>
     /// The last <c>id:</c> the stream set. Like the browser's last event id it persists across
-    /// events. It is <see langword="null"/> before any id.
+    /// events. It is <see langword="null"/> before any id. An id that repeats the last one gets the
+    /// same string, decoded once.
     /// </summary>
-    public string? LastEventId => _idSet ? Encoding.UTF8.GetString(_id, 0, _idLen) : null;
+    public string? LastEventId => _idSet ? (_idText ??= new DecodedText()).Get(_id.AsSpan(0, _idLen)) : null;
 
     /// <summary>The last valid <c>retry:</c> the stream set, in milliseconds; <see langword="null"/> before any.</summary>
     public int? RetryMilliseconds { get; private set; }
@@ -366,5 +372,33 @@ public sealed class ServerSentEventReader : IAsyncDisposable
         Buffer.BlockCopy(buffer, 0, bigger, 0, used);
         ArrayPool<byte>.Shared.Return(buffer);
         buffer = bigger;
+    }
+
+    // The last UTF-8 value decoded and its string. Get returns that string again while the bytes
+    // are the same, and decodes, keeping the new bytes, when they are not.
+    private sealed class DecodedText
+    {
+        private byte[] _bytes = [];
+        private int _length;
+        private string? _text;
+
+        public string Get(ReadOnlySpan<byte> utf8)
+        {
+            if (_text is not null && utf8.SequenceEqual(_bytes.AsSpan(0, _length)))
+            {
+                return _text;
+            }
+
+            if (_bytes.Length < utf8.Length)
+            {
+                // Doubles, so values that keep growing do not allocate a buffer for each one.
+                _bytes = new byte[Math.Max(utf8.Length, Math.Max(_bytes.Length * 2, 32))];
+            }
+
+            utf8.CopyTo(_bytes);
+            _length = utf8.Length;
+            _text = Encoding.UTF8.GetString(utf8);
+            return _text;
+        }
     }
 }
