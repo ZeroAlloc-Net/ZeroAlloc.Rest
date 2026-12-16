@@ -48,7 +48,7 @@ public sealed class NoListenerAllocationTests
     // net11.0 adds what its HttpClient costs more; see RuntimeAllocation.
     private const int PingBytesPerCall = 1_136 + RuntimeAllocation.Net11ExtraBytes;
     private const int PathBytesPerCall = 1_352 + RuntimeAllocation.Net11ExtraBytes;
-    private const int BodyBytesPerCall = 1_848 + RuntimeAllocation.Net11ExtraBytes;
+    private const int BodyBytesPerCall = 1_784 + RuntimeAllocation.Net11ExtraBytes;
 
     [OptimizedBuildFact]
     public void GeneratedCall_AllocatesNoMoreThanHandWritten_WithNothingListening()
@@ -146,10 +146,10 @@ public sealed class NoListenerAllocationTests
         {
             var stream = new MemoryStream();
             await serializer.SerializeAsync(stream, body).ConfigureAwait(false);
-            request.Content = new ByteArrayContent(stream.GetBuffer(), 0, (int)stream.Length)
-            {
-                Headers = { ContentType = new MediaTypeHeaderValue(serializer.ContentType) },
-            };
+            // The content type as raw text, as the generated client sets it: a parsed
+            // MediaTypeHeaderValue is an object the call does not need.
+            request.Content = new ByteArrayContent(stream.GetBuffer(), 0, (int)stream.Length);
+            request.Content.Headers.TryAddWithoutValidation("Content-Type", serializer.ContentType);
         }
         using var response = await http.SendAsync(request).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
