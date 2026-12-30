@@ -12,7 +12,7 @@ description: Performance comparison of ZeroAlloc.Rest vs Refit and raw HttpClien
 
 All benchmarks use an in-memory `HttpMessageHandler` that returns a fixed pre-serialized response. This isolates library overhead from network I/O.
 
-Measured 2026-12-16 on a dedicated laptop, on AC power in the high performance plan:
+The HTTP client table was measured 2026-12-16 on a dedicated laptop, on AC power in the high performance plan:
 
 ```
 BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300)
@@ -23,9 +23,14 @@ BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300)
 
 > Allocations are exact. Speed is shown as same-run ratios; absolute timings are not published.
 
-Every benchmark ran out of process in three launches, not pinned to cores. Ratios are the mean of
-the per-launch ratios, with the lowest and highest of the three launches in brackets. Refit 16.4.0,
-MemoryPack 1.21.4, MessagePack 3.1.12.
+Those benchmarks ran out of process in three launches, not pinned to cores. Their ratios are the mean
+of the per-launch ratios, with the lowest and highest of the three launches in brackets. Refit 16.4.0.
+
+The [serializer](#serializer-throughput-systemtextjson-vs-memorypack-vs-messagepack) and
+[response body](#response-bodies-buffered-vs-streamresponses) tables are older. They were measured
+2026-10-21 on the same processor with .NET SDK 10.0.402 and .NET 10.0.13, also out of process in three
+launches, but pinned to two performance cores. Their ratios come from one run. MemoryPack 1.21.4,
+MessagePack 3.1.12.
 
 Source: `tests/ZeroAlloc.Rest.Benchmarks/`
 
@@ -50,7 +55,7 @@ Each row's time relative to the hand-written `HttpClient` call of the same shape
 
 The allocation column is exact: BenchmarkDotNet's allocated bytes divided by the operation count, from the log, measured on the machine above on 2026-12-16. It is not the figure of `GetCallAllocationTests`; see [Allocation per call](#allocation-per-call). The DELETE baseline is the noisiest, which is why its ranges are wide.
 
-ZeroAlloc.Rest is **1.2–1.4× faster than Refit** across every shape of call (GET / POST / GET-with-query / DELETE) and allocates **1.1–1.4× less**. It runs at 1.01–1.09× the hand-written baseline, which sends the same headers and uses the same serializer. The raw `HttpClient` rows send no `Accept` header and use a literal URL, so they run at 0.78–0.89× that baseline; the difference is work the generated call has to do. The generated `Result<T, HttpError>` call allocates 88 B more than its hand-written baseline. The POST row allocates 272 B less than the hand-written call. The earlier table, from 2026-10-21, ran before the 64 B body-write saving and put the ZeroAlloc POST at 2,088 B.
+ZeroAlloc.Rest is **1.2–1.4× faster than Refit** across every shape of call (GET / POST / GET-with-query / DELETE) and allocates **1.1–1.4× less**. It runs at 1.01–1.09× the hand-written baseline, which sends the same headers and uses the same serializer. The raw `HttpClient` rows send no `Accept` header, and all but the query parameter row, which escapes its value, use a literal URL. They run at 0.78–0.89× that baseline; the difference is work the generated call has to do. The generated `Result<T, HttpError>` call allocates 88 B more than its hand-written baseline. The POST row allocates 272 B less than the hand-written call. The earlier table, from 2026-10-21, ran before the 64 B body-write saving and put the ZeroAlloc POST at 2,088 B.
 <!-- BENCH:END -->
 
 ### Interpretation
@@ -73,7 +78,7 @@ Allocation is pinned by `GetCallAllocationTests` with `AllocationGate`: a genera
 
 The 136 B is what `HttpClient` charges for sending any header, not a cost of how the generated code adds it. `HttpClient.SendAsync` merges `DefaultRequestHeaders` into each request's own header collection, which allocates the same header store and entry that `TryAddWithoutValidation` does. Measured over one `HttpClient` and a stub handler, a GET allocates 1,192 B per call whether `Accept` is added per request or set once on `DefaultRequestHeaders`, and 1,056 B only when no `Accept` is sent at all. Moving the header to `DefaultRequestHeaders` would therefore save nothing, while changing what goes on the wire: stream-returning methods would start sending `Accept: application/json`, and a request-level `Accept` header would suppress the serializer's content type. The per-request header stays by design; see [#441](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/441).
 
-The same gates pin the other paths. Each figure below is a whole call on .NET 10 x64, except the last, which is one event; whole calls cost 8 B more on `net11.0`. The POST and listener rows go through a stub that answers with an empty 200. The 404 and throwing rows go through a stub that builds its response, with eight headers and a body, on every call, so they include what that stub allocates. The one event is not a whole call: the gate reads a stream of 1 and of 101 events and divides the difference by 100, so it holds no per-call cost and no `net11.0` increment.
+The same gates pin the other paths. Each figure below is a whole call on .NET 10 x64, except the last, which is one event; whole calls cost 8 B more on `net11.0`. The POST and listener rows go through a stub that answers with an empty 200. The 404 and throwing rows go through a stub that builds its response, with eight headers and a body, on every call, so they include what that stub allocates. The one event is not a whole call: the gate reads a stream of 1 and of 101 events and divides the difference by 100, so it holds no per-call cost and no `net11.0` increment. Its events repeat one event name, carry a five-character text and keep the id of the first event. An event with a new name or id also allocates that string, and a longer text allocates more.
 
 | Call | Allocated per call |
 |---|---:|
@@ -82,7 +87,8 @@ The same gates pin the other paths. Each figure below is a whole call on .NET 10
 | 404 `Result<T, HttpError>`, default body cap | 2,936 B |
 | 404 `Result<T, HttpError>`, `MaxErrorBodyBytes = 16` | 2,888 B |
 | 404 `Result<T, HttpError>`, `MaxErrorBodyBytes = 0` | 2,712 B |
-| 404 `Result<T, HttpError>`, body without a `Content-Length` | 2,928 B |
+| 404 `Result<T, HttpError>`, buffered body sent without a `Content-Length` | 2,928 B |
+| 404 `Result<T, HttpError>` with `StreamResponses`, body of unknown length | 2,664 B |
 | 404 mapped to a domain error | 2,960 B |
 | Throwing method on a 404 (`HttpErrorException`, with its stack trace) | up to 3,920 B |
 | One event of an `[EventStream]` of `ServerSentEvent<T>` | 160 B |

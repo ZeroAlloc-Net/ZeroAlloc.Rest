@@ -26,6 +26,13 @@ public interface IUnreadFailureApi
     Task<Result<UserDto, HttpError>> GetUserResultAsync(int id, CancellationToken ct = default);
 }
 
+[ZeroAllocRestClient(StreamResponses = true)]
+public interface IStreamedFailureApi
+{
+    [Get("/users/{id}/result")]
+    Task<Result<UserDto, HttpError>> GetUserResultAsync(int id, CancellationToken ct = default);
+}
+
 public sealed record FailureDomainError(int Status);
 
 public sealed class FailureDomainErrorMapper : IHttpErrorMapper<FailureDomainError>
@@ -112,7 +119,7 @@ public sealed class FailurePathAllocationTests
     }
 
     [OptimizedBuildFact]
-    public void NotFoundResult_BodyOfUnknownLength_AllocatesTheMeasuredBytes()
+    public void NotFoundResult_BufferedBodyWithoutContentLength_AllocatesTheMeasuredBytes()
     {
         using var http = CreateHttpClient(static () => NotFound(known: false));
         IUserApi api = new UserApiClient(http, new SystemTextJsonSerializer());
@@ -120,7 +127,21 @@ public sealed class FailurePathAllocationTests
         ExactBytes.Assert(
             2_928 + RuntimeAllocation.Net11ExtraBytes, Iterations,
             () => SynchronousCall.Require(api.GetUserResultAsync(1)),
-            "404 Result, body without a Content-Length, 8 headers");
+            "404 Result, buffered body sent without a Content-Length, 8 headers");
+    }
+
+    // The default call above buffers the response, which gives its body a length. Only a streamed
+    // one reaches the reader for a body of unknown length: its content refuses to be buffered.
+    [OptimizedBuildFact]
+    public void NotFoundResult_StreamedBodyOfUnknownLength_AllocatesTheMeasuredBytes()
+    {
+        using var http = CreateHttpClient(static () => NotFound(new StreamedContent(ProblemBody)));
+        IStreamedFailureApi api = new StreamedFailureApiClient(http, new SystemTextJsonSerializer());
+
+        ExactBytes.Assert(
+            2_664 + RuntimeAllocation.Net11ExtraBytes, Iterations,
+            () => SynchronousCall.Require(api.GetUserResultAsync(1)),
+            "404 Result, StreamResponses, body of unknown length, 8 headers");
     }
 
     [OptimizedBuildFact]
@@ -227,9 +248,11 @@ public sealed class FailurePathAllocationTests
 
     // Eight headers: five custom ones, which HttpClient keeps as raw strings, and three it parses,
     // two on the response and Content-Type and Content-Language on the content.
-    private static HttpResponseMessage NotFound(bool known)
+    private static HttpResponseMessage NotFound(bool known) =>
+        NotFound(known ? new ByteArrayContent(ProblemBody) : new UnknownLengthContent(ProblemBody));
+
+    private static HttpResponseMessage NotFound(HttpContent content)
     {
-        HttpContent content = known ? new ByteArrayContent(ProblemBody) : new UnknownLengthContent(ProblemBody);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/problem+json");
         var response = new HttpResponseMessage(HttpStatusCode.NotFound) { Content = content };
         var headers = response.Headers;
@@ -247,6 +270,21 @@ public sealed class FailurePathAllocationTests
     {
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
             => stream.WriteAsync(bytes, 0, bytes.Length);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class StreamedContent(byte[] bytes) : HttpContent
+    {
+        protected override Task<Stream> CreateContentReadStreamAsync()
+            => Task.FromResult<Stream>(new MemoryStream(bytes, writable: false));
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => throw new NotSupportedException("The response was buffered, so its length is known.");
 
         protected override bool TryComputeLength(out long length)
         {
