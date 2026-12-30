@@ -387,6 +387,35 @@ public class GeneratorEmissionTests
         Assert.Contains("private readonly ZeroAlloc.Rest.IRestSerializer _meter2;", output);
     }
 
+    // The members the generated client declares for HttpError headers and boxed status codes take
+    // the names a serializer type called _BoxStatus, _HeaderMap, _noHeaders or _status200 would
+    // otherwise give its field.
+    [Theory]
+    [InlineData("_BoxStatus")]
+    [InlineData("_HeaderMap")]
+    [InlineData("_noHeaders")]
+    [InlineData("_status200")]
+    [InlineData("_status504")]
+    public void MethodSerializerNamedLikeAGeneratedMember_GetsADistinctName_AndCompiles(string serializerName)
+    {
+        var source = "#nullable enable\nusing ZeroAlloc.Rest.Attributes;\nnamespace MyApp;\n"
+            + string.Format(System.Globalization.CultureInfo.InvariantCulture, SerializerStub, serializerName)
+            + """
+
+            [ZeroAllocRestClient]
+            public interface IUploadApi
+            {
+                [Post("/upload")]
+                [Serializer(typeof(@@NAME@@))]
+                System.Threading.Tasks.Task UploadAsync([Body] string data, System.Threading.CancellationToken ct = default);
+            }
+            """.Replace("@@NAME@@", serializerName, System.StringComparison.Ordinal);
+
+        var (_, errors) = CompileGenerated(source, "MyApp.IUploadApi.g.cs");
+
+        Assert.Empty(errors);
+    }
+
     [Fact]
     public void MethodSerializerWhoseNameLowerCasesToAKeyword_GetsAnEscapedParameter_AndCompiles()
     {
@@ -492,8 +521,36 @@ public class GeneratorEmissionTests
             }
             """;
         var output = GetGeneratedSourceWithResults(source, "MyApp.IUserApi.g.cs");
-        Assert.Contains("foreach (var kvp in response.Headers)", output);
-        Assert.Contains("foreach (var kvp in response.Content.Headers)", output);
+        // Both header sets go into the one compact map, response headers first.
+        Assert.Contains("__HeaderMap.Copy(response.Headers, response.Content.Headers)", output);
+        Assert.Contains("private sealed class __HeaderMap", output);
+        // Red: copy into a Dictionary of lists again.
+        Assert.DoesNotContain("new global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>", output);
+    }
+
+    [Fact]
+    public void Generator_RecordsTheStatusCode_AsACachedBox()
+    {
+        var source = """
+            using ZeroAlloc.Rest.Attributes;
+            namespace MyApp;
+            [ZeroAllocRestClient]
+            public interface IUserApi
+            {
+                [Get("/users/{id}")]
+                System.Threading.Tasks.Task<string> GetUserAsync(int id, System.Threading.CancellationToken ct = default);
+            }
+            """;
+        var output = GetGeneratedSourceWithResults(source, "MyApp.IUserApi.g.cs");
+
+        // The span tag and the metric tag share one box, taken from a table of the common codes.
+        Assert.Contains("var __boxedStatus = __BoxStatus(__statusCode);", output);
+        Assert.Contains("__activity?.SetTag(\"http.status_code\", __boxedStatus);", output);
+        Assert.Contains("{ \"http.status_code\", __boxedStatus },", output);
+        Assert.Contains("404 => __status404,", output);
+        Assert.Contains("_ => status,", output);
+        // Red: tag the int itself, which boxes it on every call.
+        Assert.DoesNotContain("\"http.status_code\", __statusCode", output);
     }
 
     private const string ResultApiSource = """

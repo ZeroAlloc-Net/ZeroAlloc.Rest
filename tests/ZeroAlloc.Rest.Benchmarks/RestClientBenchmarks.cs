@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Net.Http;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
 using Refit;
 using System.Text.Json;
 using ZeroAlloc.Rest;
@@ -9,8 +12,15 @@ namespace ZeroAlloc.Rest.Benchmarks;
 
 // ── Benchmarks ────────────────────────────────────────────────────────────────
 
+// One baseline per category, so the Ratio column of each shape compares with that shape's own
+// baseline. The baseline is a hand-written call of equal work: the same URL built the same way,
+// the same Accept header, the same serializer, a body written to a buffer and sent from it, and
+// the status checked. The RawHttpClient rows keep the plainer calls the published tables were
+// measured against; they are not baselines.
 [MemoryDiagnoser]
 [SimpleJob]
+[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
+[CategoriesColumn]
 public class RestClientBenchmarks
 {
     private static readonly Uri s_baseUri = new("http://localhost/");
@@ -18,6 +28,7 @@ public class RestClientBenchmarks
     private static readonly JsonSerializerOptions s_jsonOptions =
         new(JsonSerializerDefaults.Web);
 
+    private readonly SystemTextJsonSerializer _serializer = new();
     private IZeroAllocUserApi _zeroAlloc = null!;
     private IRefitUserApi _refit = null!;
     private HttpClient _rawHttp = null!;
@@ -54,6 +65,20 @@ public class RestClientBenchmarks
     // ── GET ───────────────────────────────────────────────────────────────────
 
     [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Get")]
+    public async Task<UserDto?> HandWritten_Get()
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"/users/{1}"));
+        request.Headers.TryAddWithoutValidation("Accept", _serializer.ContentType);
+        using var response = await _rawHttp.SendAsync(request).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        return await _serializer.DeserializeAsync<UserDto>(stream).ConfigureAwait(false);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("Get")]
     public async Task<UserDto?> RawHttpClient_Get()
     {
         using var response = await _rawHttp.GetAsync("/users/1").ConfigureAwait(false);
@@ -63,14 +88,33 @@ public class RestClientBenchmarks
     }
 
     [Benchmark]
+    [BenchmarkCategory("Get")]
     public Task<UserDto> ZeroAlloc_Get() => _zeroAlloc.GetUserAsync(1);
 
     [Benchmark]
+    [BenchmarkCategory("Get")]
     public Task<UserDto> Refit_Get() => _refit.GetUserAsync(1);
 
     // ── POST ──────────────────────────────────────────────────────────────────
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Post")]
+    public async Task<UserDto?> HandWritten_Post()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/users");
+        request.Headers.TryAddWithoutValidation("Accept", _serializer.ContentType);
+        var buffer = new MemoryStream();
+        await _serializer.SerializeAsync(buffer, s_testUser).ConfigureAwait(false);
+        request.Content = new ByteArrayContent(buffer.GetBuffer(), 0, (int)buffer.Length);
+        request.Content.Headers.TryAddWithoutValidation("Content-Type", _serializer.ContentType);
+        using var response = await _rawHttp.SendAsync(request).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        return await _serializer.DeserializeAsync<UserDto>(stream).ConfigureAwait(false);
+    }
+
     [Benchmark]
+    [BenchmarkCategory("Post")]
     public async Task<UserDto?> RawHttpClient_Post()
     {
         var json = JsonSerializer.Serialize(s_testUser, s_jsonOptions);
@@ -82,14 +126,30 @@ public class RestClientBenchmarks
     }
 
     [Benchmark]
+    [BenchmarkCategory("Post")]
     public Task<UserDto> ZeroAlloc_Post() => _zeroAlloc.CreateUserAsync(s_testUser);
 
     [Benchmark]
+    [BenchmarkCategory("Post")]
     public Task<UserDto> Refit_Post() => _refit.CreateUserAsync(s_testUser);
 
     // ── GET with query param (tests URL builder) ──────────────────────────────
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Query")]
+    public async Task<UserDto?> HandWritten_QueryParam()
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"/users/{1}?tag={Uri.EscapeDataString("vip")}"));
+        request.Headers.TryAddWithoutValidation("Accept", _serializer.ContentType);
+        using var response = await _rawHttp.SendAsync(request).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        return await _serializer.DeserializeAsync<UserDto>(stream).ConfigureAwait(false);
+    }
+
     [Benchmark]
+    [BenchmarkCategory("Query")]
     public async Task<UserDto?> RawHttpClient_QueryParam()
     {
         var url = $"/users/1?tag={Uri.EscapeDataString("vip")}";
@@ -100,25 +160,57 @@ public class RestClientBenchmarks
     }
 
     [Benchmark]
+    [BenchmarkCategory("Query")]
     public Task<UserDto> ZeroAlloc_QueryParam() => _zeroAlloc.GetUserWithTagAsync(1, "vip");
 
     [Benchmark]
+    [BenchmarkCategory("Query")]
     public Task<UserDto> Refit_QueryParam() => _refit.GetUserWithTagAsync(1, "vip");
 
     // ── DELETE (void return) ──────────────────────────────────────────────────
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Delete")]
+    public async Task HandWritten_Delete()
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, string.Create(CultureInfo.InvariantCulture, $"/users/{1}"));
+        request.Headers.TryAddWithoutValidation("Accept", _serializer.ContentType);
+        using var response = await _rawHttp.SendAsync(request).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
     [Benchmark]
+    [BenchmarkCategory("Delete")]
     public Task RawHttpClient_Delete() => _rawHttp.DeleteAsync("/users/1");
 
     [Benchmark]
+    [BenchmarkCategory("Delete")]
     public Task ZeroAlloc_Delete() => _zeroAlloc.DeleteUserAsync(1);
 
     [Benchmark]
+    [BenchmarkCategory("Delete")]
     public Task Refit_Delete() => _refit.DeleteUserAsync(1);
 
     // ── Result<T, HttpError> (typed error return, success path) ──────────────
 
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Result")]
+    public async Task<bool> HandWritten_Result()
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"/users/{1}/result"));
+        request.Headers.TryAddWithoutValidation("Accept", _serializer.ContentType);
+        using var response = await _rawHttp.SendAsync(request).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            return false;
+        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        var dto = await _serializer.DeserializeAsync<UserDto>(stream).ConfigureAwait(false);
+        return dto != null;
+    }
+
     [Benchmark]
+    [BenchmarkCategory("Result")]
     public async Task<bool> RawHttpClient_Result()
     {
         using var response = await _rawHttp.GetAsync("/users/1/result").ConfigureAwait(false);
@@ -132,6 +224,7 @@ public class RestClientBenchmarks
     }
 
     [Benchmark]
+    [BenchmarkCategory("Result")]
     public async Task<bool> ZeroAlloc_Result()
     {
         var result = await _zeroAlloc.GetUserResultAsync(1).ConfigureAwait(false);

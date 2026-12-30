@@ -8,9 +8,25 @@ namespace ZeroAlloc.Rest.Generator;
 
 internal static class ClientEmitter
 {
-    // Every field a generated client declares before its injected dependencies.
-    private static readonly string[] ReservedFieldNames =
-        { "_activitySource", "_meter", "_requestsTotal", "_requestDurationMs", "_httpClient", "_serializer" };
+    // The status codes whose box a generated client keeps, one static field each.
+    private static readonly int[] BoxedStatusCodes =
+        { 200, 201, 202, 204, 301, 302, 304, 400, 401, 403, 404, 405, 408, 409, 410, 422, 429, 500, 502, 503, 504 };
+
+    // Every field a generated client declares before its injected dependencies, and the other
+    // members it declares by a fixed name, which a serializer or mapper field must not take.
+    private static readonly string[] ReservedFieldNames = BuildReservedFieldNames();
+
+    private static string[] BuildReservedFieldNames()
+    {
+        var names = new List<string>
+        {
+            "_activitySource", "_meter", "_requestsTotal", "_requestDurationMs", "_httpClient", "_serializer",
+            "__noHeaders", "__HeaderMap", "__BoxStatus",
+        };
+        foreach (var code in BoxedStatusCodes)
+            names.Add($"__status{code}");
+        return names.ToArray();
+    }
 
     // declaredHttpClientName is the named HttpClient's name when it is not the default, which the
     // client then declares as IGeneratedRestClient<TSelf>.HttpClientName (#395); otherwise null.
@@ -153,7 +169,10 @@ internal static class ClientEmitter
         foreach (var m in model.Methods)
             if (m.EventStream is not { IsValid: false }) { anySendsRequest = true; break; }
         if (anySendsRequest)
+        {
             EmitCreateHttpError(sb);
+            EmitBoxedStatusCodes(sb);
+        }
         if (errorMappings.Count > 0)
             EmitRecordMapperFailure(sb);
 
@@ -737,14 +756,15 @@ internal static class ClientEmitter
         sb.AppendLine($"{indent}if (__activity is not null || __metricsEnabled)");
         sb.AppendLine($"{indent}{{");
         sb.AppendLine($"{i1}var __serverAddress = __request.RequestUri?.Host ?? string.Empty;");
-        sb.AppendLine($"{i1}__activity?.SetTag(\"http.status_code\", __statusCode);");
+        sb.AppendLine($"{i1}var __boxedStatus = __BoxStatus(__statusCode);");
+        sb.AppendLine($"{i1}__activity?.SetTag(\"http.status_code\", __boxedStatus);");
         sb.AppendLine($"{i1}__activity?.SetTag(\"server.address\", __serverAddress);");
         sb.AppendLine($"{i1}if (__metricsEnabled)");
         sb.AppendLine($"{i1}{{");
         sb.AppendLine($"{i2}var __tags = new global::System.Diagnostics.TagList");
         sb.AppendLine($"{i2}{{");
         sb.AppendLine($"{i3}{{ \"http.method\", __httpMethod }},");
-        sb.AppendLine($"{i3}{{ \"http.status_code\", __statusCode }},");
+        sb.AppendLine($"{i3}{{ \"http.status_code\", __boxedStatus }},");
         sb.AppendLine($"{i3}{{ \"server.address\", __serverAddress }},");
         sb.AppendLine($"{i3}{{ \"rest.method\", __RestMethodTag }},");
         sb.AppendLine($"{i2}}};");
@@ -1262,17 +1282,15 @@ internal static class ClientEmitter
     // Keeping it in one method leaves a single hook for mapping to a user error type.
     private static void EmitCreateHttpError(StringBuilder sb)
     {
-        const string Headers = "global::System.Collections.Generic.IReadOnlyDictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>";
-        sb.AppendLine($"    private static readonly {Headers} __noHeaders =");
-        sb.AppendLine("        new global::System.Collections.ObjectModel.ReadOnlyDictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>(");
-        sb.AppendLine("            new global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>(0));");
+        EmitHeaderMap(sb);
+        sb.AppendLine("    private static readonly __HeaderMap __noHeaders = new(global::System.Array.Empty<__HeaderMap.Entry>());");
         sb.AppendLine();
         sb.AppendLine("    private static global::ZeroAlloc.Rest.HttpError __CreateHttpError(global::ZeroAlloc.Rest.HttpErrorKind kind, global::System.Net.Http.HttpResponseMessage? response, global::System.Exception? exception, global::System.ReadOnlyMemory<byte> body = default, bool bodyTruncated = false)");
         sb.AppendLine("    {");
         sb.AppendLine("        global::System.Net.HttpStatusCode statusCode;");
         // `headers` stays null when no response arrived; `headers ?? __noHeaders` at the return
         // supplies the shared empty instance, so the no-response branch allocates nothing.
-        sb.AppendLine("        global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>? headers = null;");
+        sb.AppendLine("        __HeaderMap? headers = null;");
         sb.AppendLine("        string? contentType = null;");
         sb.AppendLine("        if (response is not null)");
         sb.AppendLine("        {");
@@ -1280,12 +1298,7 @@ internal static class ClientEmitter
         // Header names are case-insensitive, and HttpClient reports known headers in its own
         // casing, such as X-Request-ID, so an ordinal lookup would miss them. Content headers,
         // such as Content-Type, live on the content, not the response, so both are copied.
-        sb.AppendLine("            var copy = new global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.IReadOnlyList<string>>(global::System.StringComparer.OrdinalIgnoreCase);");
-        sb.AppendLine("            foreach (var kvp in response.Headers)");
-        sb.AppendLine("                copy[kvp.Key] = new global::System.Collections.Generic.List<string>(kvp.Value).AsReadOnly();");
-        sb.AppendLine("            foreach (var kvp in response.Content.Headers)");
-        sb.AppendLine("                copy[kvp.Key] = new global::System.Collections.Generic.List<string>(kvp.Value).AsReadOnly();");
-        sb.AppendLine("            headers = copy;");
+        sb.AppendLine("            headers = __HeaderMap.Copy(response.Headers, response.Content.Headers) ?? __noHeaders;");
         sb.AppendLine("            contentType = response.Content.Headers.ContentType?.MediaType;");
         sb.AppendLine("        }");
         sb.AppendLine("        else");
@@ -1306,6 +1319,33 @@ internal static class ClientEmitter
         sb.AppendLine("            BodyTruncated = bodyTruncated,");
         sb.AppendLine("        };");
         sb.AppendLine("    }");
+        sb.AppendLine();
+    }
+
+    // The boxed status codes of the common responses. A tag holds an object, so a tag list that
+    // takes the status as an int boxes it on every call; these are boxed once.
+    private static void EmitBoxedStatusCodes(StringBuilder sb)
+    {
+        var codes = BoxedStatusCodes;
+        foreach (var code in codes)
+            sb.AppendLine($"    private static readonly object __status{code} = {code};");
+        sb.AppendLine();
+        sb.AppendLine("    private static object __BoxStatus(int status) => status switch");
+        sb.AppendLine("    {");
+        foreach (var code in codes)
+            sb.AppendLine($"        {code} => __status{code},");
+        sb.AppendLine("        _ => status,");
+        sb.AppendLine("    };");
+        sb.AppendLine();
+    }
+
+    // The response and content headers of an HttpError, in one read-only dictionary that ignores
+    // case, built from one flat array. The values are the arrays the header enumeration produced, and
+    // a list wraps each only when it is read.
+    private static void EmitHeaderMap(StringBuilder sb)
+    {
+        foreach (var line in HeaderMapSource.Text.Split('\n'))
+            sb.AppendLine(line.TrimEnd('\r'));
         sb.AppendLine();
     }
 
