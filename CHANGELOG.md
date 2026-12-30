@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.4](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/compare/v4.0.3...v4.0.4) (2026-12-30)
+
+
+### Performance Improvements
+
+* failure path, event stream and body write allocations ([#606](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/issues/606)) ([1e52ac9](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/commit/1e52ac98bc15e0922f173b141448d81570bc98d5))
+
 ## [4.0.3](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/compare/v4.0.2...v4.0.3) (2026-12-18)
 
 
