@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.3](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/compare/v4.0.2...v4.0.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** patch NuGet advisories published 2026-12-10 ([31fd966](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/commit/31fd966bab610e05b39541c55b0c239993c2710f))
+* **deps:** split .NET runtime packages per target framework ([3080a21](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/commit/3080a2162df9583768e799a919623d4c257195cf))
+
 ## [4.0.2](https://github.com/ZeroAlloc-Net/ZeroAlloc.Rest/compare/v4.0.1...v4.0.2) (2026-11-23)
 
 
