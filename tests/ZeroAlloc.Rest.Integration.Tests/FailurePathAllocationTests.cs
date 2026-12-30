@@ -63,13 +63,13 @@ public sealed class FailurePathAllocationTests
     // 4,472 B (mapped) and 5,360 B (throwing): 1,512 B more each, eight headers copied into a
     // Dictionary, a List and a ReadOnlyCollection apiece.
 
-    // The figure of a call that suspends once, through the stub's thread-pool hop, with the await
-    // wrapper of Await below: the generated call and the hand-written one read the same. net11.0
-    // allocates 96 B more for the suspension, in its HttpClient and thread pool.
+    // The figure of a call that suspends once and is resumed on the measuring thread: the generated
+    // call and the hand-written one read the same. net11.0 allocates 96 B more for the suspension,
+    // in the hand-written call as well.
 #if NET11_0_OR_GREATER
-    private const long PendingBytesPerCall = 1_576 + 96;
+    private const long PendingBytesPerCall = 1_456 + 96;
 #else
-    private const long PendingBytesPerCall = 1_576;
+    private const long PendingBytesPerCall = 1_456;
 #endif
 
     private static readonly byte[] ProblemBody =
@@ -159,37 +159,56 @@ public sealed class FailurePathAllocationTests
             "DELETE on a 404, throwing HttpErrorException, 8 headers");
     }
 
-    // A pending call: the stub answers after a thread-pool hop, so the generated async method
-    // really suspends, and the figures hold the state machine box and the continuation of every
-    // await on the way. The figure is the one most calls read, for generated and hand-written
-    // calls through the same stub, so the difference is what the generated code adds.
+    // A pending call: the stub's response is released only after the call has returned an incomplete
+    // task, so the generated async method always suspends, and the figures hold the state machine box
+    // and the continuation of every await on the way. The release runs those continuations inline, so
+    // the whole call stays on the measuring thread. A stub that answers after a thread-pool hop
+    // instead can finish before the caller awaits it, and then the call never suspends.
     [OptimizedBuildFact]
-    public async Task PendingGet_AllocatesNoMoreThanHandWritten()
+    public void PendingGet_AllocatesNoMoreThanHandWritten()
     {
         var serializer = new SystemTextJsonSerializer();
-        using var http = new HttpClient(new StubHandler(static async (_, _) =>
+        TaskCompletionSource<HttpResponseMessage>? pending = null;
+        using var http = new HttpClient(new StubHandler((_, _) =>
         {
-            await Task.Yield();
-            return new HttpResponseMessage(HttpStatusCode.OK);
+            pending = new TaskCompletionSource<HttpResponseMessage>();
+            return pending.Task;
         }))
         {
             BaseAddress = new Uri("http://localhost/"),
         };
         IPingApi api = new PingApiClient(http, serializer);
 
-        var (generated, handWritten) = await AllocationGate.MeasureBytesPerCallInterleavedAsync(
-            Iterations,
-            () => Await(api.PingAsync()),
-            () => Await(HandWrittenPingAsync(http, serializer)));
+        // Continuations run inline only without a SynchronizationContext, and xUnit installs one.
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            Action handWrittenCall = () => Resume(HandWrittenPingAsync(http, serializer));
+            Action generatedCall = () => Resume(api.PingAsync());
 
-        Assert.Equal((PendingBytesPerCall, PendingBytesPerCall), (generated, handWritten));
-    }
+            // On net11.0 the first measurement in the process reads 16 B less than every later one,
+            // whichever of the two calls it measures. So one pass of each is discarded.
+            _ = AllocationGate.MeasureBytesPerCall(Iterations, handWrittenCall);
+            _ = AllocationGate.MeasureBytesPerCall(Iterations, generatedCall);
 
-    // The gate takes ValueTask<T>: this wrapper adds the same box to both sides.
-    private static async ValueTask<bool> Await(Task call)
-    {
-        await call.ConfigureAwait(false);
-        return true;
+            var handWritten = AllocationGate.MeasureBytesPerCall(Iterations, handWrittenCall);
+            var generated = AllocationGate.MeasureBytesPerCall(Iterations, generatedCall);
+
+            Assert.Equal((PendingBytesPerCall, PendingBytesPerCall), (generated, handWritten));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+
+        void Resume(Task call)
+        {
+            if (call.IsCompleted)
+                throw new InvalidOperationException("The call completed before its response was released, so it never suspended.");
+            pending!.SetResult(new HttpResponseMessage(HttpStatusCode.OK));
+            SynchronousCall.Require(call);
+        }
     }
 
     private static async Task HandWrittenPingAsync(HttpClient http, SystemTextJsonSerializer serializer)
